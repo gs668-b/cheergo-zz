@@ -76623,16 +76623,19 @@ function demoBindApprovalCampaigns(asin,approvals){
    const campaign=active.find(c=>c.layer===layer&&c.name.includes('Target ASIN'));
    if(!campaign)continue;
    const topAdjustment=raise?(campaign.demoPlacementAdjustments?.tos??0):(campaign.demoPlacementAdjustments?.tos||40);
-   const current={tos:topAdjustment,other:campaign.demoPlacementAdjustments?.other??0,detail:campaign.demoPlacementAdjustments?.detail??0};
-   campaign.demoPlacementAdjustments={...current};
+   const current={tos:topAdjustment,other:campaign.demoPlacementAdjustments?.other??0,detail:campaign.demoPlacementAdjustments?.detail??0,...(raise?{bidReduction:0}:{})};
+   const bidEntries=raise?(campaign.children||[]).filter(child=>child.state==='enabled'&&campaignBoard.ad_groups?.[String(child.ag)]?.state!=='paused').map(child=>({
+     target:child.label,groupId:String(child.ag),before:Number(child.bid??campaignBoard.ad_groups?.[String(child.ag)]?.bid),floor:0.10
+   })).filter(entry=>entry.before>0):[];
+   campaign.demoPlacementAdjustments={tos:current.tos,other:current.other,detail:current.detail};
    const topClicks=raise?4:8;
    result.push(bind({...shared,id:raise?'P301':'P302',strategy:'placement',entity:'Campaign',target:'整个广告活动',
-     kind:'placement',current,suggested:{...current,tos:raise?Math.min(100,topAdjustment+25):Math.max(0,topAdjustment-25)},
-     action:raise?'提高搜索结果顶部加成':'降低搜索结果顶部加成',
-     reason:raise?'顶部点击占比低且成本达标':'顶部有点击但没有订单',
-     evidence:'其余位置加成沿用活动当前设置。',
+     kind:'placement',current,suggested:{...current,tos:raise?Math.min(100,topAdjustment+25):Math.max(0,topAdjustment-25),...(raise?{bidReduction:10}:{})},bidEntries,
+     action:raise?'提高顶部加成并降低入口竞价':'降低搜索结果顶部加成',
+     reason:raise?'整体成本偏高，顶部成本可接受但点击占比低':'顶部有点击但没有订单',
+     evidence:raise?'顶部加成提高25个百分点，活动内启用入口竞价降低10%；各入口保留0.10的示例竞价下限。':'其余位置加成沿用活动当前设置。',
      placementEvidence:{
-       clicks:topClicks,orders:raise?1:0,clickShare:topClicks/(campaign.w30?.clicks||40),acos:raise?0.20:null,mp:0.36,
+       clicks:topClicks,orders:raise?1:0,clickShare:topClicks/(campaign.w30?.clicks||40),acos:raise?0.20:null,mp:raise?0.30:0.36,
        recentWeek:campaign.w7?.clicks?campaign.w7:raise?{imp:390,clicks:6,orders:1,cost:2.45,sales:9.99}:{imp:425,clicks:7,orders:1,cost:2.78,sales:9.99}
      }
    },campaign));
@@ -76831,7 +76834,18 @@ function strategyRun(ids,adjust,override){const s=strategyContext(),items=s.appr
  items.forEach((a,i)=>{a.status='executed';a.final=values[i];
   if(a.strategy==='placement'||a.strategy==='campaignBidMode'){
     const campaign=DEMO.payloads['US_'+s.asin]?.ad_campaign_board?.campaigns?.find(c=>String(c.campaign_id)===a.campaignId);
-    if(campaign&&a.strategy==='placement')campaign.demoPlacementAdjustments={...values[i]};
+    if(campaign&&a.strategy==='placement'){
+      const value=values[i];
+      campaign.demoPlacementAdjustments=Object.fromEntries(solutionPlacements.map(([key])=>[key,value[key]]));
+      if(value.bidReduction!=null){
+        a.executedBidEntries=(a.bidEntries||[]).map(entry=>{
+          const child=campaign.children.find(child=>child.label===entry.target&&String(child.ag)===entry.groupId);
+          const after=Math.max(entry.floor,Math.ceil(entry.before*(1-value.bidReduction/100)*100-1e-8)/100);
+          if(child)child.bid=after;
+          return {...entry,after};
+        });
+      }
+    }
     if(campaign&&a.strategy==='campaignBidMode')campaign.bid_strategy=values[i];
   }
   s.logs.unshift({id:'L'+Date.now()+a.id,strategy:a.strategy,mode:'approval',time:new Date().toLocaleString('zh-CN',{hour12:false}),layer:a.layer,campaign:a.campaign,campaignId:a.campaignId,group:a.group,target:override?.target||a.target,entity:a.entity,matchType:!override?.target||override.target===a.target?a.matchType:undefined,matchLabel:a.kind==='negative'?strategyValue(a,values[i]):undefined,action:a.action,before:override?.target&&override.target!==a.target&&a.strategy!=='convertTerm'?'—':solutionRecordBefore(a),after:solutionRecordTarget(a,values[i]),suggested:solutionRecordTarget(a,a.suggested),snapshot:solutionDecisionSnapshot(a),status:'成功',detail:a.evidence+(adjust||override?'；运营确认目标后执行。':'；完全按策略建议执行。'),actor:'运营'});});s.selected=[];s.notice=`已执行 ${items.length} 项，结果已记录到调整记录。`;strategyRefresh();}
@@ -76844,7 +76858,13 @@ function solutionApprovalValue(action,scope){
    if(fields.length!==solutionPlacements.length)return undefined;
    const invalid=fields.find(field=>field.value===''||!field.checkValidity());
    if(invalid){invalid.reportValidity();return undefined;}
-   return Object.fromEntries(fields.map(field=>[field.dataset.placementKey,field.valueAsNumber]));
+   const value=Object.fromEntries(fields.map(field=>[field.dataset.placementKey,field.valueAsNumber]));
+   if(action.suggested.bidReduction!=null){
+     const reduction=scope.querySelector('[data-bid-reduction="'+action.id+'"]');
+     if(!reduction||reduction.value===''||!reduction.checkValidity()){reduction?.reportValidity();return undefined;}
+     value.bidReduction=reduction.valueAsNumber;
+   }
+   return value;
  }
  const field=scope.querySelector('[data-target="'+action.id+'"]');
  if(!field)return action.suggested;
@@ -76924,6 +76944,7 @@ function solutionDecisionSnapshot(item){
    snapshot.投前利润率=solutionPercent(w.mp);
    snapshot.调整前=item.current;
    snapshot.目标值=item.suggested;
+   if(item.suggested.bidReduction!=null)snapshot.入口竞价调整={范围:'该活动下全部启用入口',建议降幅:item.suggested.bidReduction+'%',入口:item.executedBidEntries||item.bidEntries};
  }
  if(item.strategy==='raiseBudget'&&item.budgetEvidence){
    const w=item.budgetEvidence;
@@ -76990,7 +77011,7 @@ function solutionApprovalDropdown(action,label,options){
 }
 function solutionCampaignApprovalControl(action){
  if(action.strategy==='placement'){
-   return `<div class="solution-placement-fields">${solutionPlacements.map(([key,label])=>`<label><span>${label}</span><input type="number" required min="0" max="100" step="1" value="${action.suggested[key]}" data-placement-action="${sx(action.id)}" data-placement-key="${key}" aria-label="${label}加成"> %</label>`).join('')}</div>`;
+   return `<div class="solution-placement-fields">${solutionPlacements.map(([key,label])=>`<label><span>${label}</span><input type="number" required min="0" max="100" step="1" value="${action.suggested[key]}" data-placement-action="${sx(action.id)}" data-placement-key="${key}" aria-label="${label}加成"> %</label>`).join('')}${action.suggested.bidReduction!=null?`<label><span>启用入口竞价降低</span><input type="number" required min="0" max="100" step="1" value="${action.suggested.bidReduction}" data-bid-reduction="${sx(action.id)}" aria-label="活动内所有启用入口竞价降幅"> %</label><small>共 ${action.bidEntries?.length||0} 个入口，调整后不低于各自竞价下限</small>`:''}</div>`;
  }
  if(action.strategy==='campaignBidMode'){
    return solutionApprovalDropdown(action,'竞价方式调整为',solutionBidModes);
@@ -77053,7 +77074,7 @@ function solutionRenderPendingCards(items,pending,board){const money=x=>'$'+Numb
      const objectType=a.entity==='Campaign'?'广告活动':a.entity==='Target ASIN'?'商品投放':searchTerm?'客户搜索词':'入口';
      const groupName=group||(child?board.ad_groups?.[String(child.ag)]?.name:'')||'—';
 
-     const placementAdvice=placement?`<table class="solution-placement-advice"><thead><tr><th>广告位</th><th>当前</th><th>建议</th></tr></thead><tbody>${solutionPlacements.map(([key,label])=>`<tr><th scope="row">${label}</th><td>${a.current[key]}%</td><td><strong>${a.suggested[key]}%</strong></td></tr>`).join('')}</tbody></table>`:'';
+     const placementAdvice=placement?`<table class="solution-placement-advice"><thead><tr><th>广告位</th><th>当前</th><th>建议</th></tr></thead><tbody>${solutionPlacements.map(([key,label])=>`<tr><th scope="row">${label}</th><td>${a.current[key]}%</td><td><strong>${a.suggested[key]}%</strong></td></tr>`).join('')}</tbody></table>${a.suggested.bidReduction!=null?`<div class="solution-object-line"><span>活动内全部启用入口竞价降低 <strong>${a.suggested.bidReduction}%</strong> · ${a.bidEntries?.length||0} 个入口</span></div>`:''}`:'';
      const matchLabel=solutionObjectMatchLabel(a,child);
      const entryLabel=matchLabel&&matchLabel!==objectType?`${objectType} · ${matchLabel}`:objectType;
      return `<article class="solution-action-card solution-action-quad"><div class="solution-card-state"><span>待审批</span></div><div class="solution-quad-grid"><section class="solution-quad-panel solution-quad-object"><header><span class="solution-panel-icon">⌘</span><h4>调整对象</h4></header><div class="solution-panel-body"><div class="solution-object-line solution-object-campaign"><span class="solution-layer-chip">${sx(c.layer)}</span><small>活动</small><span title="${sx(c.name)}">${sx(c.name)}</span></div>${searchAction?`<div class="solution-object-line solution-object-group"><small>组</small><span title="${sx(groupName)}">${sx(groupName)}</span></div>`:objectType!=='广告活动'?`<div class="solution-object-line solution-object-group"><small>组</small><span title="${sx(groupName)}">${sx(groupName)}</span></div><div class="solution-object-line solution-object-entry"><small>${sx(entryLabel)}</small><strong title="${sx(a.target)}">${sx(a.target)}</strong></div>`:''}<dl class="solution-campaign-settings"><div><dt>日预算</dt><dd>${c.daily_budget==null?'—':money(c.daily_budget)}</dd></div><div><dt>竞价策略</dt><dd>${sx(({autoForSales:'动态提高和降低',legacyForSales:'动态只降低',manual:'固定竞价'})[c.bid_strategy]||'—')}</dd></div>${[['搜索结果顶部','tos'],['搜索结果其余位置','other'],['商品页面','detail']].map(([name,key])=>`<div><dt>${name}增幅</dt><dd>${c.demoPlacementAdjustments?.[key]==null?'—':sx(c.demoPlacementAdjustments[key])+'%'}</dd></div>`).join('')}</dl></div></section><section class="solution-quad-panel solution-quad-evidence"><header><span class="solution-panel-icon">⌕</span><h4>数据依据</h4><small>截至 ${sx(String(board.ledger_last_date||board.input_until||board.generated_at||'').slice(0,10))}</small></header><div class="solution-panel-body"><div class="solution-evidence-scroll"><table><thead><tr><th>周期</th>${budget?'<th title="近30天日均广告花费 ÷ 当前日预算。投放不足30天时，按实际投放天数计算日均花费。">预算使用率</th>':''}<th>曝光</th><th>点击</th><th>花费</th><th>订单</th><th>转化率</th><th>ACoS</th><th>CPC</th><th>广告销售额</th></tr></thead><tbody>${evidence}</tbody></table></div><span class="solution-data-scope">${campaignLevel?'广告活动表现':(newTarget||searchTerm)?'搜索词表现':a.entity==='Target ASIN'?'商品投放表现':'关键词表现'}${entity||searchAction?'':' · 暂无对应数据'}</span></div></section><section class="solution-quad-panel solution-quad-advice"><header><span class="solution-panel-icon">☷</span><h4>调整建议</h4></header><div class="solution-panel-body"><strong>${sx(newTarget?(a.matchType==='ASIN'?'新增商品定向':'新增关键词'):a.action)}</strong>${placement?placementAdvice:searchAction?`<div class="solution-object-line"><small>${sx(entryLabel)}</small><strong title="${sx(a.target)}">${sx(a.target)}</strong></div>${newTarget?`<div class="solution-object-line"><span>建议起始竞价 ${money(a.suggested)}</span></div>`:''}`:`<div class="solution-compact-change"><div><small>当前</small><span>${budget?money(a.current):strategyValue(a,a.current)}</span></div><span class="solution-change-arrow">→</span><div><small>建议</small><strong>${budget?money(a.suggested):strategyValue(a,a.suggested)}</strong></div></div>`}<button type="button" class="solution-judgment-button" onclick="solutionOpenJudgment('${sx(a.id)}')">判断详情</button></div></section><section class="solution-quad-panel solution-quad-execute"><header><span class="solution-panel-icon">✓</span><h4>执行操作</h4></header><div class="solution-panel-body">${control}<div class="solution-quad-buttons"><button onclick="strategyReject('${a.id}')">暂不调整</button><button class="strategy-primary" onclick="strategyRun(['${a.id}'],true)">确认调整</button></div></div></section></div></article>`;
@@ -77109,7 +77130,7 @@ function solutionRecordAction(record,formatValue){
  const change=(before,after)=>`<div class="solution-record-change"><span>${sx(before)}</span><span>→</span><b>${sx(after)}</b></div>`;
  if(record.strategy==='placement'&&record.before&&typeof record.before==='object'&&typeof target==='object'){
    const percent=value=>value==null?'—':value+'%';
-   return `<div class="solution-record-placement-changes">${solutionPlacements.map(([key,label])=>`<div><span>${label}</span>${change(percent(record.before[key]),percent(target[key]))}</div>`).join('')}</div>`;
+   return `<div class="solution-record-placement-changes">${solutionPlacements.map(([key,label])=>`<div><span>${label}</span>${change(percent(record.before[key]),percent(target[key]))}</div>`).join('')}${target.bidReduction!=null?`<div><span>全部启用入口竞价降幅</span>${change((record.before.bidReduction??0)+'%',target.bidReduction+'%')}</div>`:''}</div>`;
  }
  return change(formatValue(record.before),formatValue(target));
 }

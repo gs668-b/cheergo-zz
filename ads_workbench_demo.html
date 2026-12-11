@@ -77325,7 +77325,7 @@ function demoManagementRow(html, args) {
 }
 
 function demoSharedAdFilters(){return `    <form class="demo-management-filters">
-      <details class="demo-site-picker"><summary><span data-site-caption>美洲 · 美国</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></summary><div class="demo-site-menu"><input type="search" data-site-search placeholder="搜索站点" aria-label="搜索站点"><div class="demo-site-options"><label><input type="checkbox" data-site-all>全选</label>${[['美洲',[['US','美国'],['CA','加拿大'],['MX','墨西哥'],['BR','巴西']]],['欧洲',[['UK','英国'],['FR','法国'],['IT','意大利'],['ES','西班牙'],['DE','德国'],['NL','荷兰'],['SE','瑞典'],['PL','波兰'],['BE','比利时'],['IE','爱尔兰']]]].map(([region,sites])=>`<section data-site-region="${region}"><label class="demo-site-region"><input type="checkbox" data-site-group="${region}">${region}</label>${sites.map(([code,name])=>`<label class="demo-site-option" data-site-label="${name} ${code}"><input type="checkbox" name="site" value="${code}" data-region="${region}"><span>${name}</span></label>`).join('')}</section>`).join('')}</div><footer><button type="button" data-site-cancel>取消</button><button type="button" data-site-apply>确定</button></footer></div></details>
+      <details class="demo-site-picker"><summary><span data-site-caption>美洲 · 美国</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></summary><div class="demo-site-menu"><input type="search" data-site-search placeholder="搜索站点" aria-label="搜索站点"><div class="demo-site-options">${[['美洲',[['US','美国'],['CA','加拿大'],['MX','墨西哥'],['BR','巴西']]],['欧洲',[['UK','英国'],['FR','法国'],['IT','意大利'],['ES','西班牙'],['DE','德国'],['NL','荷兰'],['SE','瑞典'],['PL','波兰'],['BE','比利时'],['IE','爱尔兰']]]].map(([region,sites])=>`<section data-site-region="${region}"><div class="demo-site-region">${region}</div>${sites.map(([code,name])=>`<label class="demo-site-option" data-site-label="${name} ${code}"><input type="radio" name="site" value="${code}" data-region="${region}"><span>${name}</span></label>`).join('')}</section>`).join('')}</div><footer><button type="button" data-site-cancel>取消</button><button type="button" data-site-apply>确定</button></footer></div></details>
       <details class="demo-range-picker"><summary data-range-caption aria-label="统计日期">选择日期</summary><div class="demo-range-panel"><aside>${[7,14,30,'all'].map(p=>`<button type="button" data-range-preset="${p}">${demoPeriodLabels[p]}</button>`).join('')}<button type="button" data-reset-period>重置</button></aside><div class="demo-calendar-body"><div class="demo-calendar-months" data-calendar></div><div class="demo-calendar-bottom"><span data-date-hint>选择开始日期和结束日期</span><button type="submit">确定</button></div></div></div><input type="hidden" name="start"><input type="hidden" name="end"></details>
       <details class="demo-status-picker"><summary aria-label="广告状态"><span data-status-caption>广告状态</span><svg class="demo-status-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></summary><div class="demo-status-menu">${Object.entries(demoCampaignStates).map(([id,label])=>`<label><input type="checkbox" name="status" value="${id}"><span>${label}</span></label>`).join('')}</div></details>
       <label class="demo-action-filter"><input type="checkbox" name="action" role="switch">仅看需操作（含投放词）</label>
@@ -77559,24 +77559,17 @@ function demoMountManagement() {
     form.querySelectorAll('[data-range-preset]').forEach(button=>button.onclick=()=>{
       const key=button.dataset.rangePreset;input('start').value=key==='all'?demoDate(first):demoDate(end-(Number(key)-1)*demoDay);input('end').value=meta.end;pickingEnd=false;calendarMonth=new Date(input('start').value+'T00:00:00Z');calendarMonth.setUTCDate(1);drawCalendar();
     });
-    state.sites ||= ['US'];
     const sitePicker=form.querySelector('.demo-site-picker');
     const siteInputs=[...form.querySelectorAll('[name="site"]')];
-    function syncSites(){
-      const selected=siteInputs.filter(x=>x.checked);
-      for(const box of form.querySelectorAll('[data-site-group],[data-site-all]')){
-        const items=box.hasAttribute('data-site-all')?siteInputs:siteInputs.filter(x=>x.dataset.region===box.dataset.siteGroup);
-        const n=items.filter(x=>x.checked).length;box.checked=n===items.length;box.indeterminate=n>0&&n<items.length;
-      }
+    const savedSite=state.sites?.find(code=>siteInputs.some(input=>input.value===code))||'US';
+    state.sites=[savedSite];
+    function paintSite(){
+      const selected=siteInputs.find(input=>input.value===state.sites[0]);
+      form.querySelector('[data-site-caption]').textContent=selected.dataset.region+' · '+selected.parentElement.textContent.trim();
     }
-    function restoreSites(){siteInputs.forEach(x=>x.checked=state.sites.includes(x.value));syncSites();}
+    function restoreSites(){siteInputs.forEach(input=>input.checked=input.value===state.sites[0]);}
     restoreSites();
-    sitePicker.addEventListener('change',event=>{
-      const el=event.target;
-      if(el.hasAttribute('data-site-all'))siteInputs.forEach(x=>x.checked=el.checked);
-      if(el.hasAttribute('data-site-group'))siteInputs.filter(x=>x.dataset.region===el.dataset.siteGroup).forEach(x=>x.checked=el.checked);
-      syncSites();
-    });
+    paintSite();
     form.querySelector('[data-site-search]').oninput=event=>{
       const q=event.target.value.trim().toLowerCase();
       form.querySelectorAll('[data-site-label]').forEach(x=>x.hidden=!x.dataset.siteLabel.toLowerCase().includes(q));
@@ -77584,9 +77577,10 @@ function demoMountManagement() {
     };
     form.querySelector('[data-site-cancel]').onclick=()=>{restoreSites();sitePicker.open=false;};
     form.querySelector('[data-site-apply]').onclick=()=>{
-      state.sites=siteInputs.filter(x=>x.checked).map(x=>x.value);
-      const labels=siteInputs.filter(x=>x.checked).map(x=>x.parentElement.textContent.trim());
-      form.querySelector('[data-site-caption]').textContent=labels.length===1?siteInputs.find(x=>x.checked).dataset.region+' · '+labels[0]:labels.length?'已选 '+labels.length+' 个站点':'选择站点';
+      const selected=siteInputs.find(input=>input.checked);
+      if(!selected)return;
+      state.sites=[selected.value];
+      paintSite();
       sitePicker.open=false;update();
     };
     sitePicker.addEventListener('toggle',()=>{if(sitePicker.open){restoreSites();form.querySelector('.demo-status-picker').open=false;}});
